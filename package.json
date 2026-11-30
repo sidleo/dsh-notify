@@ -1,6 +1,6 @@
 {
   "name": "@sidleo3/dsh-notify",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "会话完成或需要人工交互时发系统通知；点击通知跳回对应会话。",
   "keywords": [
