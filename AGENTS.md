@@ -50,6 +50,7 @@
 - 仓库 `sidleo/dsh-notify`（公开），主分支 `main`；没有 CI，提交前跑 `node --test "test/*.test.mjs"`。
 - 提交信息写清改动目的即可，仓库未规定提交信息格式。
 - 发 npm：改 `version` 后执行 `npm publish`。`publishConfig.access` 已设为 `public`，scoped 包不带它会发布失败。
+- 账号要求写操作 2FA：在终端（TTY）里执行会打印浏览器验证地址，验证后自动继续；非交互环境直接报 `EOTP`，别用管道或后台跑发布。
 - 发布前用 `npm pack --dry-run` 核对文件清单，确认没有本机路径、`.llm-wiki/`、测试附件等不该进包的内容。
 
 ## 交付自检
