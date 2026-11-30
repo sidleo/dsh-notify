@@ -13,6 +13,7 @@
 - 通知时机、文案、通道选择只改 `index.js`；页面通知与点击跳转只改 `client.js`。
 - `user-questions/request` 与 `approval/request` 必须保持 `prepend` 注册（`ctx.on(name, fn, true)`）并 `return next()`：Web 组合里 `@deepseek-ai/dsh-api-remotes` 会认领整条 waterfall，排在它后面就收不到请求。
 - 两条通道都要保留：删掉系统命令兜底，页面不在时没有通知；删掉页面通道，通知就不可点击。
+- 焦点判断只在 Client 半做（`document.hasFocus()`）：Host 拿不到窗口焦点，不要在 Host 侧猜。
 - `package.json` 的 `exports`、`files`、`dsh.client` 要一起改；`files` 漏文件会让打包后的 bundle 缺资源。
 - 子代理会话（`session.header.origin === 'subagent'`）不通知，这是刻意取舍，不要顺手放开。
 

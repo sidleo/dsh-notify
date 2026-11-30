@@ -10,6 +10,9 @@
  *
  * 只有拿到通知权限才连事件流：连不上或没权限时，Host 侧看不到订阅者，会自动
  * 退回 osascript / notify-send，通知不会丢。
+ *
+ * 弹之前先看 `document.hasFocus()`：焦点已经在 DSH 上说明用户就在看，不再打扰。
+ * 焦点只有页面知道，所以这个判断只能放在 Client 半，Host 侧不做猜测。
  */
 window.__ModuleLoader__.load({
   id: '@sidleo3/dsh-notify',
@@ -34,6 +37,8 @@ window.__ModuleLoader__.load({
         /** 弹一条通知；点击后聚焦窗口并跳到对应会话。 */
         const show = (message) => {
           if (!granted() || !message?.title) return
+          // 焦点已经在 DSH 上：用户就在看，不再打扰。
+          if (document.hasFocus()) return
           const body = [message.subtitle, message.body].filter(Boolean).join('\n')
           const notification = new Notification(message.title, { body })
           notification.onclick = () => {
