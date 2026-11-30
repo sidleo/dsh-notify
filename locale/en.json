@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Desktop notifications",
+    "description": "Alerts you when a turn ends, when the model asks you to answer or confirm, and when a tool call waits for approval; clicking the alert jumps back to that session. The open page posts clickable notifications and falls back to osascript / notify-send when no page is connected. Subagent sessions stay silent."
+  }
+}

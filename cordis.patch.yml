@@ -1,0 +1,6 @@
+# dsh-notify 的 bundle patch：在 profile 插件树里插入本插件的一行。
+# Client 半由 package.json 的 dsh.client 声明，不占额外插件行。
+- insert:
+    - id: dsh-notify
+      name: '@sidleo3/dsh-notify'
+      config: {}
