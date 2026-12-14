@@ -185,9 +185,14 @@ export function apply(ctx) {
 
   // ── 页面订阅通道（WebSocket）──────────────────────────────────────────
   //
-  // Web 组合里页面能连上才注册；纯 Host 部署（无 webServer）只留下系统命令通道。
-  const webServer = ctx.get('webServer')
-  if (webServer && typeof webServer.registerUpgrade === 'function') {
+  // 用 ctx.inject 等 webServer 就绪再注册，别用 ctx.get 直接取：启动早期服务还没
+  // 提供，`ctx.get('webServer')` 会返回 undefined，整段注册被静默跳过——插件看着
+  // 还是 active，但页面永远连不上（重启 DSH 后才复现）。纯 Host 部署没有 webServer，
+  // 这个回调不会跑，只剩系统命令通道。
+  ctx.inject(['webServer'], (webCtx) => {
+    const webServer = webCtx.webServer
+    // 旧版本 webServer 没有升级路由 API，只能退回系统命令通道。
+    if (typeof webServer.registerUpgrade !== 'function') return
     /** 握手成功后把 socket 收进订阅集；此后只由 Host 单向推送。 */
     const upgrade = (req, socket) => {
       const key = req.headers['sec-websocket-key']
@@ -217,7 +222,7 @@ export function apply(ctx) {
       res.end(text)
     }
 
-    ctx.effect(() => {
+    webCtx.effect(() => {
       const disposeUpgrade = webServer.registerUpgrade({ path: SOCKET_PATH, handler: upgrade })
       const disposeStatus = webServer.register({
         kind: 'exact',
@@ -248,8 +253,8 @@ export function apply(ctx) {
         }
         pages.clear()
       }
-    }, 'dsh-notify: page notification stream')
-  }
+    }, 'dsh-notify: page notification channel')
+  })
 
   // ── 触发点 ───────────────────────────────────────────────────────────
 

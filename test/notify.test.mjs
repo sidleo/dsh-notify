@@ -109,12 +109,28 @@ test('finalAnswerText 容忍没有会话', () => {
   assert.equal(finalAnswerText(undefined), '')
 })
 
-/** 只带本插件用到的成员的假 Context。 */
-function fakeContext() {
+/**
+ * 只带本插件用到的成员的假 Context。
+ * `withWebServer: false` 模拟启动早期服务还没提供，用来回放「重启 DSH 后路由没注册」。
+ */
+function fakeContext({ withWebServer = true } = {}) {
   const handlers = new Map()
   const prepends = new Map()
   const routes = new Map()
   const upgrades = new Map()
+  const pendingInjects = []
+  let webServer = withWebServer
+    ? {
+        register(candidate) {
+          routes.set(candidate.path, candidate)
+          return () => {}
+        },
+        registerUpgrade(candidate) {
+          upgrades.set(candidate.path, candidate)
+          return () => {}
+        },
+      }
+    : undefined
   const ctx = {
     on(name, handler, options) {
       handlers.set(name, handler)
@@ -122,23 +138,25 @@ function fakeContext() {
       return () => {}
     },
     get(name) {
-      if (name === 'webServer') {
-        return {
-          register(candidate) {
-            routes.set(candidate.path, candidate)
-            return () => {}
-          },
-          registerUpgrade(candidate) {
-            upgrades.set(candidate.path, candidate)
-            return () => {}
-          },
-        }
-      }
+      if (name === 'webServer') return webServer
       if (name === 'sessionTitle') return { get: () => ({ title: '通知插件' }) }
       return undefined
     },
     effect(run) {
       return run()
+    },
+    /** 与 Cordis 一致：依赖就绪才跑回调，否则等它出现。 */
+    inject(names, run) {
+      const ready = () => names.every((name) => ctx.get(name) !== undefined)
+      // 作用域里按服务名取，与 Cordis 的 `webCtx.webServer` 一致。
+      const start = () => run(
+        new Proxy({}, {
+          get: (_target, name) => (name === 'effect' ? ctx.effect : ctx.get(name)),
+        }),
+      )
+      if (ready()) start()
+      else pendingInjects.push(start)
+      return () => {}
     },
     logger: { warn() {} },
   }
@@ -148,6 +166,21 @@ function fakeContext() {
     prepends,
     route: (path) => routes.get(path),
     upgrade: (path) => upgrades.get(path),
+    /** 晚到的服务：模拟 webServer 在 apply 之后才提供。 */
+    provideWebServer() {
+      webServer = {
+        register(candidate) {
+          routes.set(candidate.path, candidate)
+          return () => {}
+        },
+        registerUpgrade(candidate) {
+          upgrades.set(candidate.path, candidate)
+          return () => {}
+        },
+      }
+      for (const start of pendingInjects.splice(0)) start()
+      return webServer
+    },
   }
 }
 
@@ -234,4 +267,17 @@ test('非 WebSocket 握手直接断开，自检路由报告订阅数', () => {
   const res = { writeHead() {}, end: (chunk) => writes.push(chunk) }
   route('/api/dsh-notify/status').handler({}, res)
   assert.deepEqual(JSON.parse(writes[0]), { pages: 0 })
+})
+
+test('webServer 晚于 apply 就绪时，路由仍然注册上', () => {
+  // 启动早期 ctx.get('webServer') 是 undefined；直接取会把整段注册静默跳过，
+  // 插件显示 active 但页面永远连不上（重启 DSH 后就是这个现象）。
+  const { ctx, route, upgrade, provideWebServer } = fakeContext({ withWebServer: false })
+  apply(ctx)
+  assert.equal(route('/api/dsh-notify/status'), undefined, '服务没就绪时不该注册')
+  assert.equal(upgrade('/api/dsh-notify/socket'), undefined, '服务没就绪时不该注册')
+
+  provideWebServer()
+  assert.ok(upgrade('/api/dsh-notify/socket'), '服务就绪后应补注册升级路由')
+  assert.ok(route('/api/dsh-notify/status'), '服务就绪后应补注册自检路由')
 })

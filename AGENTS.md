@@ -7,6 +7,7 @@
 - 一个 DSH bundle 包：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，`dsh.client` 声明浏览器半；包名 `@sidleo3/dsh-notify`。
 - Host 半 `index.js` 监听三个 Host 事件，按「有没有页面订阅」选投递通道；Client 半 `client.js` 用 `window.__ModuleLoader__.load({ id, factory })` 加载，**模块 id 必须等于包名**。
 - 页面通道是 **WebSocket**（路径 `/api/dsh-notify/socket`，`webServer.registerUpgrade` + 手写 RFC 6455 握手/帧），不是 HTTP/SSE：桌面端页面在 `dsh-app://app/` 下打开，同源相对路径落在 app 协议上（404），跨源 HTTP 被 CORS 拦掉，只有 WebSocket 能带凭证直达 Host。Client 半用 `ctx.get('connection').openWebSocket()` 打开，不要自己拼 URL。
+- 取 Host 服务一律用 `ctx.inject(['webServer'], scope => …)`，**不要 `ctx.get('webServer')` 再用 `if (webServer)` 包住**：启动早期服务还没提供，`ctx.get` 返回 `undefined`，整段注册被静默跳过——插件仍显示 `fiberPhase: active`、日志无错，只是页面永远连不上，重启 DSH 才复现。`set_plugin` 关→开不暴露这个坑（那时服务早已就绪），要重启验证。
 - `/api/dsh-notify/status` 注册成 `auth: 'anonymous'`，只为让本机 `curl` 自检可用；其余路由保持默认 `required`。
 - 无运行时依赖，只用 `node:child_process` 调 osascript / notify-send。
 
