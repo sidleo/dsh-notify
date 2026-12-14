@@ -36,15 +36,18 @@ DSH 的会话通知插件：一轮对话结束、模型要求你回答、工具�
 
 | 场景 | 通道 | 点击效果 |
 |---|---|---|
-| 页面在线（Desktop 窗口或浏览器标签页开着） | Host 经 SSE `GET /api/dsh-notify/events` 推给页面，Client 半弹 Web Notification | 激活 DSH + 跳到该会话 |
+| 页面在线（Desktop 窗口或浏览器标签页开着） | Host 经 WebSocket `/api/dsh-notify/socket` 推给页面，Client 半弹 Web Notification | 激活 DSH + 跳到该会话 |
 | 页面不在（纯 Host、窗口已关） | 系统命令：macOS `osascript`（带 `Glass` 提示音）、Linux `notify-send` | 只能激活应用，不可点击跳转 |
 
 页面是否在线由订阅连接决定，有订阅者就不走系统命令，所以不会重复弹。
 
+订阅走 WebSocket 而不是 HTTP：桌面端页面在 `dsh-app://app/` 下打开，同源相对路径落到 app 协议上、
+跨源 HTTP 请求被 CORS 拦掉，只有 WebSocket 能带凭证直达 Host（页面侧用 `connection.openWebSocket()`）。
+
 ## 项目结构
 
 ```
-index.js             Host 半：事件监听、SSE 路由与自检路由、系统命令兜底
+index.js             Host 半：事件监听、WebSocket 推送通道与自检路由、系统命令兜底
 client.js            Client 半：Web Notification、权限申请、点击跳转
 cordis.patch.yml     bundle patch：在 profile 插件树插入 dsh-notify 行
 locale/{zh,en}.json  插件面板的标题与说明

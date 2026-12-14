@@ -1,12 +1,51 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { appleScriptString, apply, clip, commandFor, finalAnswerText } from '../index.js'
+import {
+  acceptKey,
+  appleScriptString,
+  apply,
+  clip,
+  commandFor,
+  encodeFrame,
+  finalAnswerText,
+  handshakeResponse,
+} from '../index.js'
+
+/** 解一个服务端帧（不带掩码），测试里只关心文本帧与长度。 */
+function decodeFrame(buffer) {
+  const opcode = buffer[0] & 0x0f
+  let length = buffer[1] & 0x7f
+  let offset = 2
+  if (length === 126) {
+    length = buffer.readUInt16BE(2)
+    offset = 4
+  }
+  return { opcode, text: buffer.subarray(offset, offset + length).toString('utf8') }
+}
 
 test('clip 压成一行并截断', () => {
   assert.equal(clip('  第一行\n第二行\t ', 20), '第一行 第二行')
   assert.equal(clip('一二三四五六', 4), '一二三…')
   assert.equal(clip(undefined, 4), '')
+})
+
+test('acceptKey 按 RFC 6455 示例算握手校验值', () => {
+  assert.equal(acceptKey('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
+  assert.match(handshakeResponse('dGhlIHNhbXBsZSBub25jZQ=='), /^HTTP\/1\.1 101 Switching Protocols\r\n/)
+})
+
+test('encodeFrame 短正文用 7 位长度，长正文用 16 位长度', () => {
+  const short = encodeFrame('hi')
+  assert.deepEqual([...short.subarray(0, 2)], [0x81, 2])
+  assert.equal(decodeFrame(short).text, 'hi')
+
+  const text = '会'.repeat(60)
+  const long = encodeFrame(text)
+  assert.deepEqual([...long.subarray(0, 2)], [0x81, 126])
+  assert.equal(decodeFrame(long).text, text)
+
+  assert.equal(decodeFrame(encodeFrame('', 0x9)).opcode, 0x9)
 })
 
 test('appleScriptString 转义反斜杠与双引号', () => {
@@ -75,6 +114,7 @@ function fakeContext() {
   const handlers = new Map()
   const prepends = new Map()
   const routes = new Map()
+  const upgrades = new Map()
   const ctx = {
     on(name, handler, options) {
       handlers.set(name, handler)
@@ -88,6 +128,10 @@ function fakeContext() {
             routes.set(candidate.path, candidate)
             return () => {}
           },
+          registerUpgrade(candidate) {
+            upgrades.set(candidate.path, candidate)
+            return () => {}
+          },
         }
       }
       if (name === 'sessionTitle') return { get: () => ({ title: '通知插件' }) }
@@ -98,7 +142,13 @@ function fakeContext() {
     },
     logger: { warn() {} },
   }
-  return { ctx, handlers, prepends, route: (path) => routes.get(path) }
+  return {
+    ctx,
+    handlers,
+    prepends,
+    route: (path) => routes.get(path),
+    upgrade: (path) => upgrades.get(path),
+  }
 }
 
 test('两个 waterfall 用 prepend 注册，免得被浏览器转发的监听器挡在后面', () => {
@@ -108,16 +158,25 @@ test('两个 waterfall 用 prepend 注册，免得被浏览器转发的监听器
   assert.equal(prepends.get('approval/request'), true)
 })
 
-test('页面订阅后通知以 SSE 帧推送，带会话 ID', () => {
-  const { ctx, handlers, route } = fakeContext()
+test('页面握手订阅后通知以 WebSocket 文本帧推送，带会话 ID', () => {
+  const { ctx, handlers, upgrade } = fakeContext()
   apply(ctx)
-  const stream = route('/api/dsh-notify/events')
-  assert.ok(stream, '应注册事件流路由')
+  const channel = upgrade('/api/dsh-notify/socket')
+  assert.ok(channel, '应注册 WebSocket 升级路由')
 
   const writes = []
-  const res = { writeHead() {}, write: (chunk) => writes.push(chunk), end() {}, on() {} }
-  stream.handler({ headers: {}, on() {} }, res)
-  assert.deepEqual(writes, [': connected\n\n'])
+  const socket = {
+    write: (chunk) => writes.push(chunk),
+    on() {},
+    end() {},
+    setNoDelay() {},
+    destroy() {
+      throw new Error('不该被销毁')
+    },
+  }
+  channel.handler({ headers: { 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', upgrade: 'WebSocket' } }, socket)
+  assert.match(writes[0], /^HTTP\/1\.1 101 Switching Protocols\r\n/)
+  writes.length = 0
 
   const session = {
     id: 'session-1',
@@ -130,9 +189,10 @@ test('页面订阅后通知以 SSE 帧推送，带会话 ID', () => {
   }
   handlers.get('session/event')(session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
 
-  const frame = writes.find((chunk) => chunk.startsWith('data: '))
-  assert.ok(frame, '应推送一帧 data')
-  const payload = JSON.parse(frame.slice('data: '.length))
+  assert.equal(writes.length, 1)
+  const frame = decodeFrame(writes[0])
+  assert.equal(frame.opcode, 0x1)
+  const payload = JSON.parse(frame.text)
   assert.equal(payload.title, '会话完成')
   assert.equal(payload.subtitle, '通知插件')
   assert.equal(payload.body, '改完了')
@@ -140,11 +200,14 @@ test('页面订阅后通知以 SSE 帧推送，带会话 ID', () => {
 })
 
 test('子代理会话和用户主动停止不推送', () => {
-  const { ctx, handlers, route } = fakeContext()
+  const { ctx, handlers, upgrade } = fakeContext()
   apply(ctx)
   const writes = []
-  const res = { writeHead() {}, write: (chunk) => writes.push(chunk), end() {}, on() {} }
-  route('/api/dsh-notify/events').handler({ headers: {}, on() {} }, res)
+  const socket = { write: (chunk) => writes.push(chunk), on() {}, end() {}, setNoDelay() {}, destroy() {} }
+  upgrade('/api/dsh-notify/socket').handler(
+    { headers: { 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', upgrade: 'websocket' } },
+    socket,
+  )
   writes.length = 0
 
   const session = { id: 's', header: { origin: 'subagent' }, surface: { nodes: [] } }
@@ -154,4 +217,21 @@ test('子代理会话和用户主动停止不推送', () => {
     { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } },
   )
   assert.deepEqual(writes, [])
+})
+
+test('非 WebSocket 握手直接断开，自检路由报告订阅数', () => {
+  const { ctx, route, upgrade } = fakeContext()
+  apply(ctx)
+
+  let destroyed = false
+  upgrade('/api/dsh-notify/socket').handler(
+    { headers: {} },
+    { destroy: () => { destroyed = true }, on() {}, write() {}, end() {}, setNoDelay() {} },
+  )
+  assert.equal(destroyed, true, '缺握手头应断开连接')
+
+  const writes = []
+  const res = { writeHead() {}, end: (chunk) => writes.push(chunk) }
+  route('/api/dsh-notify/status').handler({}, res)
+  assert.deepEqual(JSON.parse(writes[0]), { pages: 0 })
 })

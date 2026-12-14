@@ -6,6 +6,8 @@
 
 - 一个 DSH bundle 包：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，`dsh.client` 声明浏览器半；包名 `@sidleo3/dsh-notify`。
 - Host 半 `index.js` 监听三个 Host 事件，按「有没有页面订阅」选投递通道；Client 半 `client.js` 用 `window.__ModuleLoader__.load({ id, factory })` 加载，**模块 id 必须等于包名**。
+- 页面通道是 **WebSocket**（路径 `/api/dsh-notify/socket`，`webServer.registerUpgrade` + 手写 RFC 6455 握手/帧），不是 HTTP/SSE：桌面端页面在 `dsh-app://app/` 下打开，同源相对路径落在 app 协议上（404），跨源 HTTP 被 CORS 拦掉，只有 WebSocket 能带凭证直达 Host。Client 半用 `ctx.get('connection').openWebSocket()` 打开，不要自己拼 URL。
+- `/api/dsh-notify/status` 注册成 `auth: 'anonymous'`，只为让本机 `curl` 自检可用；其余路由保持默认 `required`。
 - 无运行时依赖，只用 `node:child_process` 调 osascript / notify-send。
 
 ## 修改边界
@@ -35,7 +37,7 @@
 ## 测试要求
 
 - 用 `node:test` + `node:assert/strict`，文件放在 `test/*.test.mjs`。
-- 新增或修改纯函数必须补用例；改事件映射时用假 Context 断言推送帧（参考 `页面订阅后通知以 SSE 帧推送`）。
+- 新增或修改纯函数必须补用例；改事件映射时用假 Context 断言推送帧（参考 `页面握手订阅后通知以 WebSocket 文本帧推送，带会话 ID`）。
 - **不要在测试里真正执行 osascript / notify-send**：会真的弹系统通知。命令只断言 `commandFor` 返回的 argv。
 - 平台相关用例用 `{ skip: process.platform !== 'darwin' }`。
 
